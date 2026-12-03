@@ -1,8 +1,9 @@
 import {
-  findCase, findReach, overlaps, pointIn, principal, requireCondition,
+  closureTouchesReach, findCase, findReach, overlaps, pointIn, principal, requireCondition,
 } from '../domain/model.js';
 import type { Case, Leg, State } from '../domain/model.js';
 import { actualPeople, blockage, openFor } from '../routing/availability.js';
+import { assertChokeEntry, commitChokeSwitch, recordChokeExit } from './chokes.js';
 import { broadcast, include, verifyRevision } from './journal.js';
 
 function escortFor(state: State, actor: string, record: Case) {
@@ -63,20 +64,22 @@ export function enter(state: State, actor: string, caseId: string, revision: num
   requireCondition(state.lastAt === leg.start,
     'outside-leg', '只能按当前签发方案的路段进入分钟登记', 409);
   const gate = { start: state.lastAt, end: state.lastAt + reach.duration };
-  requireCondition(!blockage(state.closures, reach.id, gate).length && openFor(reach, gate),
+  requireCondition(!blockage(state.closures, state.catalog, reach.id, gate).length && openFor(reach, gate),
     'closed-reach', '该路段当前不能进入', 409);
   requireCondition(actualPeople(state, reach.id, caseId) + record.request.party <= reach.capacity,
     'occupied-reach', '现场仍有未退出的队伍，请留在通行段外', 409);
+  assertChokeEntry(state, reach, state.lastAt);
   record.travel.inside = { leg: index, at: state.lastAt, by: actor };
   record.travel.lastAt = state.lastAt;
   record.changedAt = state.lastAt;
+  commitChokeSwitch(state, actor, record, reach, state.lastAt);
   include(state, actor, 'leg-entered', { reach: reach.id, leg: index }, record);
   return record;
 }
 
 function closedDuringTravel(state: State, leg: Leg, entered: number, exited: number) {
   return state.closures.some(item => {
-    if (item.reach !== leg.reach) return false;
+    if (!closureTouchesReach(state.catalog, item, leg.reach)) return false;
     const closure = { start: item.start, end: Math.min(item.end, item.liftedAt ?? item.end) };
     return closure.end > closure.start && (pointIn(closure, entered) ||
       overlaps(closure, { start: entered, end: exited }));
@@ -98,6 +101,7 @@ export function leave(state: State, actor: string, caseId: string, revision: num
   record.travel.cursor++;
   record.travel.lastAt = state.lastAt;
   record.changedAt = state.lastAt;
+  recordChokeExit(state, record, index, state.lastAt);
   include(state, actor, 'leg-cleared', { reach: leg.reach, ...crossing }, record);
   if (crossing.disposition !== 'normal') broadcast(state, record, 'cleared-under-closure', '封闭期间已完成现场退出');
   return record;

@@ -1,8 +1,9 @@
 import { id, int, readRequest } from '../domain/input.js';
-import { canRead, findCase, overlaps, principal, requireCondition } from '../domain/model.js';
+import { canRead, findCase, findChoke, overlaps, principal, requireCondition } from '../domain/model.js';
 import type { Case, Interval, State } from '../domain/model.js';
 import { occupant, reserved } from '../routing/availability.js';
 import { plan } from '../routing/planner.js';
+import { chokeBoard } from '../workflow/chokes.js';
 import { fingerprint } from '../workflow/journal.js';
 
 export function preview(state: State, actor: string, input: unknown) {
@@ -33,8 +34,55 @@ export function catalogView(state: State, actor: string) {
   return {
     version: state.version, at: state.lastAt, catalog: state.catalog.id,
     posts: state.catalog.posts,
-    reaches: state.catalog.reaches.map(({ id, from, to, duration, capacity, assisted, purposes, openings }) =>
-      ({ id, from, to, duration, capacity, assisted, purposes, openings })),
+    reaches: state.catalog.reaches.map(({ id, from, to, duration, capacity, assisted, purposes, openings, choke }) =>
+      ({ id, from, to, duration, capacity, assisted, purposes, openings, choke: choke ?? null })),
+    chokepoints: state.catalog.chokepoints.map(choke => ({
+      id: choke.id, label: choke.label, ends: choke.ends, clearance: choke.clearance,
+      reaches: state.catalog.reaches.filter(reach => reach.choke === choke.id)
+        .map(reach => ({ id: reach.id, direction: [reach.from, reach.to], custodian: reach.custodian })),
+    })),
+  };
+}
+
+export function chokeView(state: State, actor: string, chokeRef: unknown) {
+  const chokeId = id(chokeRef, 'choke');
+  const choke = findChoke(state.catalog, chokeId);
+  const who = principal(state.catalog, actor);
+  const keepers = new Set(state.catalog.reaches
+    .filter(reach => reach.choke === choke.id).map(reach => reach.custodian));
+  requireCondition(who.role === 'dispatcher' || keepers.has(actor),
+    'actor-not-allowed', '只有调度员和该咽喉两端的值守人可查看通行事实', 403);
+  const board = chokeBoard(state, actor, chokeId);
+  return { ...board, digest: fingerprint(board) };
+}
+
+export function chokeListView(state: State, actor: string) {
+  const who = principal(state.catalog, actor);
+  const visible = state.catalog.chokepoints.filter(choke => {
+    if (who.role === 'dispatcher') return true;
+    return state.catalog.reaches.some(reach => reach.choke === choke.id && reach.custodian === actor);
+  });
+  requireCondition(who.role === 'dispatcher' || visible.length > 0,
+    'actor-not-allowed', '该人员不负责任何咽喉设施', 403);
+  return {
+    version: state.version,
+    at: state.lastAt,
+    chokepoints: visible.map(choke => {
+      const board = chokeBoard(state, actor, choke.id);
+      return {
+        id: choke.id,
+        label: choke.label,
+        ends: choke.ends,
+        clearanceMinutes: choke.clearance,
+        currentDirection: board.currentDirection,
+        nextDirection: board.nextDirection,
+        awaiting: board.awaiting,
+        switchReady: board.switchReady,
+        earliestSwitchAt: board.earliestSwitchAt,
+        inside: board.inside,
+        closed: board.closed,
+      };
+    }),
   };
 }
 
@@ -147,10 +195,13 @@ export function occupancy(state: State, actor: string, reachId: string, start: n
   int(end, 'end', start + 1, start + 360);
   const window = { start, end };
   const usage = state.cases.flatMap(record => useOf(record, reachId, window, state.lastAt));
-  return { version: state.version, reach: reachId, capacity: reach.capacity, window,
+  return { version: state.version, reach: reachId, capacity: reach.capacity,
+    choke: reach.choke ?? null,
+    window,
     bands: capacityChanges(usage, window, reach.capacity),
     uses: usage,
-    closures: state.closures.filter(item => item.reach === reachId && overlaps(item, window)),
+    closures: state.closures.filter(item => overlaps(item, window) &&
+      (item.reach === reachId || (item.choke !== undefined && reach.choke === item.choke))),
   };
 }
 

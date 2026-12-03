@@ -5,7 +5,8 @@ import { DomainError, maximumTime, requireCondition } from '../domain/model.js';
 import { readiness } from '../routing/readiness.js';
 import type { Ledger } from './ledger.js';
 import {
-  catalogView, details, noticeView, occupancy, personalInbox, preview, queueView, shiftRegister, timeline,
+  catalogView, chokeListView, chokeView, details, noticeView, occupancy, personalInbox,
+  preview, queueView, shiftRegister, timeline,
 } from './views.js';
 import { portableCloseout, viewDossier } from './evidence-export.js';
 import { fieldPacket, reconcile } from './reconciliation.js';
@@ -119,9 +120,10 @@ async function handle(ledger: Ledger, request: IncomingMessage, response: Server
     return;
   }
   const [resource, ref, action] = parts;
-  const list = new Set(['catalog', 'inbox', 'cases', 'notices', 'shift', 'reconcile', 'readiness']);
+  const list = new Set(['catalog', 'inbox', 'cases', 'notices', 'shift', 'reconcile', 'readiness', 'chokes']);
   const exists = (parts.length === 1 && list.has(resource)) ||
     (parts.length === 2 && resource === 'cases' && Boolean(ref)) ||
+    (parts.length === 2 && resource === 'chokes' && Boolean(ref)) ||
     (parts.length === 3 && resource === 'cases' && Boolean(ref) && ['history', 'packet', 'dossier', 'closeout'].includes(action)) ||
     (parts.length === 3 && resource === 'reaches' && Boolean(ref) && action === 'occupancy');
   requireCondition(exists, 'missing-route', '此资源不存在', 404);
@@ -179,6 +181,15 @@ async function handle(ledger: Ledger, request: IncomingMessage, response: Server
       requireCondition(alternative === null || alternative === 'true' || alternative === 'false',
         'invalid-query', 'alternatives 应为 true 或 false', 400);
       reply(response, 200, readiness(state, actor, range, alternative === 'true'));
+      return;
+    }
+    case 'chokes': {
+      query(search, []);
+      if (parts.length === 1) {
+        reply(response, 200, chokeListView(state, actor));
+      } else {
+        reply(response, 200, chokeView(state, actor, ref));
+      }
       return;
     }
     case 'reconcile': {

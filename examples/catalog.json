@@ -25,6 +25,11 @@
       "id": "Sill",
       "label": "界石狭道",
       "allowWait": false
+    },
+    {
+      "id": "Gorge",
+      "label": "石闸西口",
+      "allowWait": true
     }
   ],
   "reaches": [
@@ -175,6 +180,57 @@
           "end": 10000
         }
       ]
+    },
+    {
+      "id": "GorgeIn",
+      "from": "Gate",
+      "to": "Gorge",
+      "custodian": "KeeperA",
+      "duration": 4,
+      "capacity": 4,
+      "assisted": false,
+      "purposes": [
+        "survey",
+        "inspection"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ],
+      "choke": "StoneSluice"
+    },
+    {
+      "id": "GorgeOut",
+      "from": "Gorge",
+      "to": "Gate",
+      "custodian": "KeeperB",
+      "duration": 4,
+      "capacity": 4,
+      "assisted": false,
+      "purposes": [
+        "survey",
+        "inspection"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ],
+      "choke": "StoneSluice"
+    }
+  ],
+  "chokepoints": [
+    {
+      "id": "StoneSluice",
+      "label": "石闸遗存单行咽喉",
+      "ends": [
+        "Gate",
+        "Gorge"
+      ],
+      "clearance": 3
     }
   ],
   "escorts": [
@@ -191,7 +247,9 @@
         "BypassBank",
         "SillGuide",
         "DrySill",
-        "SillBank"
+        "SillBank",
+        "GorgeIn",
+        "GorgeOut"
       ],
       "modes": [
         "walk",
@@ -216,7 +274,9 @@
         "BankLoop",
         "Alternate",
         "BypassBank",
-        "SillGuide"
+        "SillGuide",
+        "GorgeIn",
+        "GorgeOut"
       ],
       "modes": [
         "walk",

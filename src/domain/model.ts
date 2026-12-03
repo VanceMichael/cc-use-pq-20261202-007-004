@@ -27,6 +27,27 @@ export interface Reach {
   assisted: boolean;
   purposes: Purpose[];
   openings: Interval[];
+  choke?: string;
+}
+
+export interface Chokepoint {
+  id: string;
+  label: string;
+  ends: [string, string];
+  clearance: Minute;
+}
+
+export interface ChokeClearance {
+  direction: [string, string];
+  by: string;
+  at: Minute;
+}
+
+export interface ChokeState {
+  id: string;
+  direction?: [string, string];
+  lastExitAt?: Minute;
+  clearances: ChokeClearance[];
 }
 
 export interface Escort {
@@ -47,6 +68,7 @@ export interface Catalog {
   id: string;
   posts: Post[];
   reaches: Reach[];
+  chokepoints: Chokepoint[];
   escorts: Escort[];
   principals: Principal[];
 }
@@ -81,6 +103,7 @@ export interface Itinerary {
 export interface Closure extends Interval {
   id: string;
   reach: string;
+  choke?: string;
   reason: string;
   announcedAt: Minute;
   by: string;
@@ -160,6 +183,7 @@ export interface State {
   lastAt: Minute;
   cases: Case[];
   closures: Closure[];
+  chokes: Record<string, ChokeState>;
   outbox: Delivery[];
   history: ArchiveLine[];
   dossier: Dossier;
@@ -199,7 +223,10 @@ export function ordinal(a: string, b: string) {
 }
 
 export function initialState(catalog: Catalog): State {
-  return { version: 0, catalog, lastAt: 0, cases: [], closures: [], history: [], outbox: [], dossier: { observations: [], reviews: [], closeouts: [] } };
+  return {
+    version: 0, catalog, lastAt: 0, cases: [], closures: [], chokes: {},
+    history: [], outbox: [], dossier: { observations: [], reviews: [], closeouts: [] },
+  };
 }
 
 export function findCase(state: State, id: string): Case {
@@ -212,6 +239,50 @@ export function findReach(catalog: Catalog, id: string): Reach {
   const reach = catalog.reaches.find(value => value.id === id);
   requireCondition(reach, 'missing-reach', '找不到该通行段', 404);
   return reach;
+}
+
+export function findChoke(catalog: Catalog, id: string): Chokepoint {
+  const choke = catalog.chokepoints.find(value => value.id === id);
+  requireCondition(choke, 'missing-choke', '找不到该咽喉设施', 404);
+  return choke;
+}
+
+export function chokeReaches(catalog: Catalog, chokeId: string): Reach[] {
+  return catalog.reaches.filter(reach => reach.choke === chokeId);
+}
+
+export function sameDirection(left: [string, string], right: [string, string]) {
+  return left[0] === right[0] && left[1] === right[1];
+}
+
+export function oppositeDirection(left: [string, string], right: [string, string]) {
+  return left[0] === right[1] && left[1] === right[0];
+}
+
+export function chokeState(state: State, chokeId: string): ChokeState {
+  let current = state.chokes[chokeId];
+  if (!current) {
+    current = { id: chokeId, clearances: [] };
+    state.chokes[chokeId] = current;
+  }
+  return current;
+}
+
+/** 一处封闭通知实际影响的通行段：咽喉封闭覆盖所有借用路段，普通封闭只覆盖本路段。 */
+export function closureReaches(catalog: Catalog, notice: Closure): Reach[] {
+  if (!notice.choke) {
+    const reach = catalog.reaches.find(item => item.id === notice.reach);
+    return reach ? [reach] : [];
+  }
+  return chokeReaches(catalog, notice.choke);
+}
+
+export function chokeMemberReaches(catalog: Catalog, chokeId: string): Reach[] {
+  return chokeReaches(catalog, chokeId);
+}
+
+export function closureTouchesReach(catalog: Catalog, notice: Closure, reachId: string) {
+  return closureReaches(catalog, notice).some(reach => reach.id === reachId);
 }
 
 export function principal(catalog: Catalog, id: string): Principal {

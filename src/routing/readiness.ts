@@ -1,10 +1,12 @@
-import { findReach, ordinal, principal, requireCondition } from '../domain/model.js';
+import { findChoke, findReach, ordinal, principal, requireCondition } from '../domain/model.js';
 import type { Case, Interval, Itinerary, State } from '../domain/model.js';
-import { blockage, escortLanes, openFor, reachCapacity } from './availability.js';
+import { blockage, chokeCalendar, escortLanes, openFor, reachCapacity } from './availability.js';
+import { earliestSwitchAt, switchAwaiting } from '../workflow/chokes.js';
 import { plan } from './planner.js';
 
 export interface ReadinessIssue {
-  type: 'not-open' | 'closure' | 'reserved-capacity' | 'escort-busy' | 'already-missed' | 'pending-confirmation';
+  type: 'not-open' | 'closure' | 'reserved-capacity' | 'escort-busy' | 'already-missed' |
+    'pending-confirmation' | 'chokepoint-conflict' | 'chokepoint-switch';
   reach: string | null;
   at: number;
   references: string[];
@@ -34,7 +36,7 @@ function scheduleRisks(state: State, record: Case): ReadinessIssue[] {
     if (!openFor(edge, leg)) {
       issues.push({ type: 'not-open', reach: edge.id, at: leg.start, references: [] });
     }
-    const notice = blockage(state.closures, edge.id, leg);
+    const notice = blockage(state.closures, state.catalog, edge.id, leg);
     if (notice.length) {
       issues.push({ type: 'closure', reach: edge.id, at: leg.start, references: notice.map(item => item.id) });
     }
@@ -43,6 +45,24 @@ function scheduleRisks(state: State, record: Case): ReadinessIssue[] {
     if (!capacity.freeAt(leg.start)) {
       issues.push({ type: 'reserved-capacity', reach: edge.id, at: leg.start,
         references: [String(capacity.peak), String(edge.capacity)] });
+    }
+    if (edge.choke) {
+      const choke = findChoke(state.catalog, edge.choke);
+      const calendar = chokeCalendar(state, edge.choke, [edge.from, edge.to], range, now, record.request.id);
+      if (!calendar.clearAt(leg.start, edge.duration)) {
+        issues.push({ type: 'chokepoint-conflict', reach: edge.id, at: leg.start, references: [choke.id] });
+      }
+      const runtime = state.chokes[edge.choke];
+      if (runtime?.direction && runtime.direction[0] === edge.to && runtime.direction[1] === edge.from) {
+        const awaiting = switchAwaiting(state, edge.choke);
+        const earliest = earliestSwitchAt(state, edge.choke);
+        if (awaiting.length || earliest === null || leg.start < earliest) {
+          issues.push({
+            type: 'chokepoint-switch', reach: edge.id, at: leg.start,
+            references: [choke.id, ...(earliest === null ? ['never-used'] : [String(earliest)]), ...awaiting],
+          });
+        }
+      }
     }
   }
   return issues;

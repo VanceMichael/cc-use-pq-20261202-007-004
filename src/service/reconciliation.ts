@@ -18,7 +18,7 @@ export function fieldPacket(state: State, actor: string, caseRef: unknown) {
   const scope = visibility(state, record, actor);
   const legs = record.plan.legs.flatMap((leg, index) => {
     if (!scope(leg.reach)) return [];
-    const blockers = blockage(state.closures, leg.reach, leg).map(({ id, reason, start, end }) =>
+    const blockers = blockage(state.closures, state.catalog, leg.reach, leg).map(({ id, reason, start, end }) =>
       ({ id, reason, start, end }));
     const crossed = record.travel.crossings.find(item => item.leg === index);
     return [{
@@ -26,6 +26,7 @@ export function fieldPacket(state: State, actor: string, caseRef: unknown) {
       fromName: state.catalog.posts.find(post => post.id === leg.from)!.label,
       toName: state.catalog.posts.find(post => post.id === leg.to)!.label,
       custodian: findReach(state.catalog, leg.reach).custodian,
+      choke: findReach(state.catalog, leg.reach).choke ?? null,
       status: crossed ? 'cleared' : record.travel.inside?.leg === index ? 'inside' :
         blockers.length ? 'blocked' : 'upcoming',
       blockers,
@@ -62,7 +63,7 @@ function findings(state: State, record: Case): Finding[] {
   const current = record.plan.legs[record.travel.cursor];
   if (record.phase === 'suspended') {
     for (const leg of record.plan.legs) {
-      for (const closure of blockage(state.closures, leg.reach, leg)) {
+      for (const closure of blockage(state.closures, state.catalog, leg.reach, leg)) {
         rows.push({
           case: record.request.id, reach: leg.reach,
           kind: 'needs-replan', plannedAt: leg.start, closure: closure.id,

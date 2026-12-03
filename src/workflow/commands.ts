@@ -5,6 +5,7 @@ import { readObservation } from '../domain/evidence.js';
 import { registerObservation, reviewObservation, sealDossier } from './dossier.js';
 import { acknowledge } from './journal.js';
 import { announce, lift } from './closures.js';
+import { clearChoke } from './chokes.js';
 import { cancel, confirm, expire, hold, issue, recover } from './permits.js';
 import { checkIn, enter, finish, leave } from './fieldwork.js';
 
@@ -61,13 +62,21 @@ const operations: Record<string, Handler> = {
     return cancel(state, actor, ...base, string(data.reason, 'reason'));
   },
   announce(state, actor, data) {
-    fields(data, ['id', 'reach', 'start', 'end', 'reason'], 'input');
-    return announce(state, actor, id(data.id, 'closure.id'), id(data.reach, 'reach'),
-      interval(data.start, data.end, 'closure'), string(data.reason, 'reason'));
+    fields(data, ['id', 'reach', 'start', 'end', 'reason', 'choke'], 'input');
+    const choke = data.choke === undefined ? undefined : id(data.choke, 'choke');
+    requireCondition(choke !== undefined || data.reach !== undefined,
+      'missing-field', '普通封闭须给出 reach，咽喉暂停须给出 choke', 400);
+    const reach = data.reach === undefined ? '' : id(data.reach, 'reach');
+    return announce(state, actor, id(data.id, 'closure.id'), reach,
+      interval(data.start, data.end, 'closure'), string(data.reason, 'reason'), choke);
   },
   lift(state, actor, data) {
     fields(data, ['id'], 'input');
     return lift(state, actor, id(data.id, 'closure.id'));
+  },
+  clearChoke(state, actor, data) {
+    fields(data, ['choke'], 'input');
+    return clearChoke(state, actor, id(data.choke, 'choke'));
   },
   checkIn(state, actor, data) {
     const base = permitInput(data, ['digest']);

@@ -61,6 +61,7 @@ test('a capability group sharing a guide cannot double-book that guide', () => {
 test('a site that forbids waiting can be reached later from the origin using a shifted start', () => {
   const source = catalog();
   source.reaches = source.reaches.filter(edge => ['DrySill','SillBank'].includes(edge.id));
+  source.chokepoints = [];
   source.escorts = source.escorts.slice(0,1);
   source.escorts[0].reaches = source.reaches.map(item => item.id);
   let state = initialState(readCatalog(source));
@@ -133,11 +134,12 @@ test('half-open capacity calendars agree with direct minute-by-minute reservatio
 
 test('invalid graph declarations and unsupported request inputs fail before state changes', () => {
   const source = catalog();
-  expectCode(() => readCatalog({...source, reaches:[...source.reaches,{...source.reaches[0]}]}), 'duplicate-item');
-  expectCode(() => readCatalog({...source, reaches:[{...source.reaches[0],to:'Absent'}]}), 'invalid-reference');
-  const broken = source.escorts[0];
-  expectCode(() => readCatalog({...source, escorts:[{...broken,principals:['CrewA']}]}), 'invalid-reference');
-  expectCode(() => readCatalog({...source, escorts:[{...broken,availability:[{start:0,end:30},{start:29,end:40}]}]}),'overlapping-interval');
+  const plain = { ...source, chokepoints: [], reaches: source.reaches.map(edge => ({ ...edge, choke: undefined })) };
+  expectCode(() => readCatalog({...plain, reaches:[...plain.reaches,{...plain.reaches[0]}]}), 'duplicate-item');
+  expectCode(() => readCatalog({...plain, reaches:[{...plain.reaches[0],to:'Absent'}]}), 'invalid-reference');
+  const broken = plain.escorts[0];
+  expectCode(() => readCatalog({...plain, escorts:[{...broken,principals:['CrewA']}]}), 'invalid-reference');
+  expectCode(() => readCatalog({...plain, escorts:[{...broken,availability:[{start:0,end:30},{start:29,end:40}]}]}),'overlapping-interval');
   expectCode(() => readRequest(request({party:41}),source,'CrewA'),'invalid-number');
   expectCode(() => readRequest(request({milestones:['Gate']}),source,'CrewA'),'invalid-route');
   expectCode(() => readRequest(request({milestones:['NotHere']}),source,'CrewA'),'invalid-reference');

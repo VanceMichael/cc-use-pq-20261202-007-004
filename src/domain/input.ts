@@ -1,7 +1,7 @@
 import {
   DomainError, maximumParty, maximumPlanMinutes, maximumTime, ordinal, requireCondition,
 } from './model.js';
-import type { Catalog, Escort, Interval, Post, Principal, Purpose, Reach, Request, Role, TravelMode } from './model.js';
+import type { Catalog, Chokepoint, Escort, Interval, Post, Principal, Purpose, Reach, Request, Role, TravelMode } from './model.js';
 
 export function obj(value: unknown, label: string): Record<string, unknown> {
   requireCondition(value && typeof value === 'object' && !Array.isArray(value),
@@ -99,7 +99,7 @@ function post(input: unknown, path: string): Post {
 
 function reach(input: unknown, path: string): Reach {
   const data = obj(input, path);
-  fields(data, ['id', 'from', 'to', 'custodian', 'duration', 'capacity', 'assisted', 'purposes', 'openings'], path);
+  fields(data, ['id', 'from', 'to', 'custodian', 'duration', 'capacity', 'assisted', 'purposes', 'openings', 'choke'], path);
   const from = id(data.from, path + '.from');
   const to = id(data.to, path + '.to');
   requireCondition(from !== to, 'invalid-edge', path + ' 不得从同一站点出发并到达', 400);
@@ -113,6 +113,20 @@ function reach(input: unknown, path: string): Reach {
     purposes: unique(array(data.purposes, path + '.purposes', 1, 2,
       (v, p) => choose(v, purposes, p)), v => v, path + '.purposes'),
     openings: intervals(data.openings, path + '.openings'),
+    choke: data.choke === undefined ? undefined : id(data.choke, path + '.choke'),
+  };
+}
+
+function chokepoint(input: unknown, path: string): Chokepoint {
+  const data = obj(input, path);
+  fields(data, ['id', 'label', 'ends', 'clearance'], path);
+  const ends = array(data.ends, path + '.ends', 2, 2, (value, label) => id(value, label), );
+  requireCondition(ends[0] !== ends[1], 'invalid-choke', path + ' 的两端必须是不同站点', 400);
+  return {
+    id: id(data.id, path + '.id'),
+    label: string(data.label, path + '.label', 1, 80),
+    ends: [ends[0], ends[1]] as [string, string],
+    clearance: int(data.clearance, path + '.clearance', 1, 60),
   };
 }
 
@@ -137,19 +151,48 @@ function principalInput(input: unknown, path: string): Principal {
 
 export function readCatalog(input: unknown): Catalog {
   const data = obj(input, 'catalog');
-  fields(data, ['id', 'posts', 'reaches', 'escorts', 'principals'], 'catalog');
+  fields(data, ['id', 'posts', 'reaches', 'chokepoints', 'escorts', 'principals'], 'catalog');
   const posts = unique(array(data.posts, 'posts', 2, 90, post), v => v.id, 'posts');
+  const chokepoints = unique(array(data.chokepoints ?? [], 'chokepoints', 0, 20, chokepoint),
+    v => v.id, 'chokepoints');
   const reaches = unique(array(data.reaches, 'reaches', 1, 200, reach), v => v.id, 'reaches');
   const escorts = unique(array(data.escorts, 'escorts', 1, 30, escort), v => v.id, 'escorts');
   const principals = unique(array(data.principals, 'principals', 3, 150, principalInput), v => v.id, 'principals');
   const names = new Set(posts.map(item => item.id));
   const edgeIds = new Set(reaches.map(item => item.id));
   const roleById = new Map(principals.map(item => [item.id, item.role]));
+  const chokeById = new Map(chokepoints.map(item => [item.id, item]));
+  for (const choke of chokepoints) {
+    requireCondition(choke.ends.every(end => names.has(end)),
+      'invalid-reference', choke.id + ' 的端点未登记', 400);
+    const members = reaches.filter(segment => segment.choke === choke.id);
+    requireCondition(members.length >= 2,
+      'invalid-choke', choke.id + ' 至少需要两条借用咽喉的有向路段', 400);
+    for (const segment of members) {
+      const aligned = choke.ends.includes(segment.from) && choke.ends.includes(segment.to) &&
+        segment.from !== segment.to;
+      requireCondition(aligned,
+        'invalid-choke', segment.id + ' 借用咽喉时必须从咽喉的一端通行到另一端', 400);
+    }
+    const directions = new Set(members.map(segment => segment.from + '>' + segment.to));
+    requireCondition(directions.size >= 2,
+      'invalid-choke', choke.id + ' 必须同时登记两个方向的借用路段', 400);
+    for (const segment of members) {
+      const opposing = members.find(other => other.id !== segment.id &&
+        other.from === segment.to && other.to === segment.from);
+      requireCondition(opposing && opposing.custodian !== segment.custodian,
+        'invalid-choke', choke.id + ' 的对向路段须由不同值守人负责', 400);
+    }
+  }
   for (const segment of reaches) {
     requireCondition(names.has(segment.from) && names.has(segment.to),
       'invalid-reference', segment.id + ' 的端点未登记', 400);
     requireCondition(roleById.get(segment.custodian) === 'custodian',
       'invalid-reference', segment.id + ' 的管理人未登记', 400);
+    if (segment.choke !== undefined) {
+      requireCondition(chokeById.has(segment.choke),
+        'invalid-reference', segment.id + ' 借用了未登记的咽喉设施', 400);
+    }
   }
   for (const crew of escorts) {
     requireCondition(crew.reaches.every(edge => edgeIds.has(edge)),
@@ -159,7 +202,7 @@ export function readCatalog(input: unknown): Catalog {
   }
   requireCondition(principals.some(person => person.role === 'dispatcher') &&
     principals.some(person => person.role === 'crew'), 'invalid-reference', '缺少调度员或申请人员', 400);
-  return { id: id(data.id, 'catalog.id'), posts, reaches, escorts, principals };
+  return { id: id(data.id, 'catalog.id'), posts, reaches, chokepoints, escorts, principals };
 }
 
 export function readRequest(input: unknown, catalog: Catalog, owner: string): Request {

@@ -36,6 +36,19 @@ export function send(state: State, recipient: string, record: Case, kind: string
   });
 }
 
+/** 不绑定具体申请的设施级通知（如咽喉暂停、换向确认）。 */
+export function sendNotice(state: State, recipient: string, kind: string, detail: string) {
+  state.outbox.push({
+    id: state.outbox.length + 1,
+    recipient,
+    case: '',
+    kind,
+    detail,
+    revision: 0,
+    queuedAt: state.lastAt,
+  });
+}
+
 export function holders(state: State, record: Case) {
   const escort = state.catalog.escorts.find(item => item.id === record.plan.escort);
   return [...new Set([

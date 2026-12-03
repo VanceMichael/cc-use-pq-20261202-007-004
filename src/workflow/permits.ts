@@ -89,7 +89,7 @@ export function issue(state: State, actor: string, caseId: string, revision: num
   requireCondition(record.phase === 'held', 'wrong-phase', '只有有效占位能签发', 409);
   requireCondition(record.requiredConfirmers.every(id => Object.hasOwn(record.confirmations, id)),
     'missing-confirmation', '路段尚未全部确认', 409);
-  requireCondition(record.plan.legs.every(leg => !blockage(state.closures, leg.reach, leg).length),
+  requireCondition(record.plan.legs.every(leg => !blockage(state.closures, state.catalog, leg.reach, leg).length),
     'closed-reach', '路线已遇封闭，不能签发', 409);
   const body = receiptMaterial(record, state.lastAt, actor);
   record.receipt = { revision, digest: fingerprint(body), issuedAt: body.issuedAt, by: actor,

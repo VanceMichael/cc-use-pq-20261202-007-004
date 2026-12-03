@@ -1,7 +1,7 @@
 import { maximumPlanMinutes, ordinal, requireCondition } from '../domain/model.js';
 import type { Escort, Interval, Itinerary, Leg, Reach, Request, State } from '../domain/model.js';
-import { escortLanes, openFor, reachCapacity } from './availability.js';
-import type { ReachCapacity } from './availability.js';
+import { chokeCalendar, escortLanes, openFor, reachCapacity } from './availability.js';
+import type { ChokeCalendar, ReachCapacity } from './availability.js';
 
 interface Label {
   post: string;
@@ -26,6 +26,7 @@ export interface SearchStats {
   closed: number;
   saturated: number;
   restrictedWait: number;
+  chokeConflict: number;
 }
 
 function empty(): SearchStats {
@@ -37,6 +38,7 @@ function empty(): SearchStats {
     closed: 0,
     saturated: 0,
     restrictedWait: 0,
+    chokeConflict: 0,
   };
 }
 
@@ -73,6 +75,7 @@ function accessible(reach: Reach, request: Request) {
 interface SearchContext {
   targets: Map<string, Reach[]>;
   calendars: Map<string, ReachCapacity>;
+  chokes: Map<string, ChokeCalendar>;
   wait: Set<string>;
   request: Request;
   stats: SearchStats;
@@ -123,6 +126,13 @@ function searchWindow(lane: Interval, escort: Escort, context: SearchContext): I
           stats.saturated++;
           continue;
         }
+        if (edge.choke) {
+          const choke = context.chokes.get(edge.id);
+          if (!choke || !choke.clearAt(time, edge.duration)) {
+            stats.chokeConflict++;
+            continue;
+          }
+        }
         retain(buckets[end - lane.start], {
           post: edge.to,
           progress: lastStops(request, edge, label),
@@ -152,6 +162,7 @@ export function plan(state: State, request: Request, now: number, exclude?: stri
   const window = { start: min, end: max };
   const targets = new Map<string, Reach[]>();
   const calendars = new Map<string, ReachCapacity>();
+  const chokes = new Map<string, ChokeCalendar>();
   for (const edge of state.catalog.reaches) {
     if (!accessible(edge, request)) continue;
     stats.compatibleReaches++;
@@ -159,6 +170,10 @@ export function plan(state: State, request: Request, now: number, exclude?: stri
     previous.push(edge);
     targets.set(edge.from, previous);
     calendars.set(edge.id, reachCapacity(state, edge, window, request.party, now, exclude));
+    if (edge.choke) {
+      // 每条借用路段按自己的通行方向构造咽喉日历。
+      chokes.set(edge.id, chokeCalendar(state, edge.choke, [edge.from, edge.to], window, now, exclude));
+    }
   }
   const wait = new Set(state.catalog.posts.filter(post => post.allowWait).map(post => post.id));
   const candidates = [];
@@ -168,7 +183,7 @@ export function plan(state: State, request: Request, now: number, exclude?: stri
     const lanes = escortLanes(state, escort, window, now, exclude);
     for (const lane of lanes) {
       stats.escortWindows++;
-      const found = searchWindow(lane, escort, { targets, calendars, wait, request, stats });
+      const found = searchWindow(lane, escort, { targets, calendars, chokes, wait, request, stats });
       if (found) candidates.push({ ...found, catalog: state.catalog.id });
     }
   }
